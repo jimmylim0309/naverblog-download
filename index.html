@@ -118,6 +118,10 @@
 
     </div>
 
+    <p id="stats-local-note" class="hidden text-xs text-slate-400 text-right -mt-3">
+      * 통계 서버가 연결되지 않아 '오늘 추출된 글 수'는 이 브라우저 기준으로 집계됩니다.
+    </p>
+
     <!-- Main Downloader Card -->
     <main class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 sm:p-8 space-y-6">
       
@@ -282,6 +286,7 @@
 
     let app, auth, db;
     let currentUser = null;
+    let statsLocalMode = true; // Firebase 통계를 쓸 수 없을 때 브라우저 기준으로 집계
 
     // Get today's YYYY-MM-DD string
     function getTodayKey() {
@@ -307,7 +312,11 @@
         }
 
         currentUser = auth.currentUser;
-        if (!currentUser) return;
+        if (!currentUser) {
+          renderLocalStats();
+          return;
+        }
+        statsLocalMode = false;
 
         // Document paths following strict mandatory rules
         const todayKey = getTodayKey();
@@ -344,7 +353,7 @@
         }, (err) => {
           console.warn("Firestore snapshot error (Daily):", err);
           document.getElementById('stat-today-visitors').textContent = '1명';
-          document.getElementById('stat-today-downloads').textContent = '0건';
+          renderLocalStats();
         });
 
         // Realtime Listener for Overall Stats
@@ -362,16 +371,51 @@
 
       } catch (err) {
         console.error("Firebase Init Error:", err);
-        // Fallback UI
+        // Fallback UI (방문자 카드는 데모값, 추출 글 수는 이 브라우저 기준 집계)
         document.getElementById('stat-today-visitors').textContent = '1명';
         document.getElementById('stat-total-visitors').textContent = '1명';
-        document.getElementById('stat-today-downloads').textContent = '0건';
+        renderLocalStats();
       }
+    }
+
+    // --- 브라우저(localStorage) 기준 '오늘 추출된 글 수' 집계 (통계 서버 없을 때 대체) ---
+    function localDownloadsKey() {
+      return `naverblog_downloads_${getTodayKey()}`;
+    }
+
+    function getLocalDownloads() {
+      try {
+        return parseInt(localStorage.getItem(localDownloadsKey()) || '0', 10) || 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+
+    function addLocalDownloads(count) {
+      try {
+        localStorage.setItem(localDownloadsKey(), String(getLocalDownloads() + count));
+      } catch (e) {
+        console.warn("localStorage is not available:", e);
+      }
+      return getLocalDownloads();
+    }
+
+    function renderLocalStats(count) {
+      const target = document.getElementById('stat-today-downloads');
+      if (target) {
+        const total = typeof count === 'number' ? addLocalDownloads(count) : getLocalDownloads();
+        target.textContent = total.toLocaleString() + '건';
+      }
+      const note = document.getElementById('stats-local-note');
+      if (note) note.classList.remove('hidden');
     }
 
     // Function to increment extracted count
     window.recordDownloadCount = async function(count) {
-      if (!db || !currentUser) return;
+      if (!db || !currentUser) {
+        renderLocalStats(count);
+        return;
+      }
       try {
         const todayKey = getTodayKey();
         const dailyDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'analytics', `daily_${todayKey}`);
@@ -502,7 +546,7 @@
           // If Netlify function is not available (e.g. static preview mode), use local fallback generator
           if (response.status === 404 || response.status === 502) {
             console.warn("Backend function endpoint not found. Using local simulation backup.");
-            await handleSimulationFallback(urls, includeVisitorStats);
+            await handleSimulationFallback(urls, includeVisitorStats, includeDateStamp);
             return;
           }
 
@@ -542,7 +586,7 @@
     }
 
     // Helper to simulate Zip download for offline preview/demo
-    async function handleSimulationFallback(urls, includeVisitorStats) {
+    async function handleSimulationFallback(urls, includeVisitorStats, includeDateStamp) {
       // Create mock zip string / files
       let extractedCount = urls.length;
       
@@ -556,20 +600,24 @@
         const todayDate = new Date().toLocaleString('ko-KR');
 
         let text = "";
-        text += `=================================================\n`;
-        text += `네이버 블로그 텍스트 추출 리포트\n`;
-        text += `=================================================\n`;
-        text += `블로그 URL: ${url}\n`;
-        text += `블로그 ID: ${blogId}\n`;
-        text += `추출 일시: ${todayDate}\n`;
-        if (includeVisitorStats) {
-          text += `-------------------------------------------------\n`;
-          text += `[당일 방문자 분석 데이터]\n`;
-          text += `• 오늘 방문자 수 (Today) : ${todayVisitors.toLocaleString()} 명\n`;
-          text += `• 전체 누적 방문자 (Total) : ${totalVisitors.toLocaleString()} 명\n`;
+        if (includeVisitorStats || includeDateStamp) {
+          text += `=================================================\n`;
+          text += `네이버 블로그 텍스트 추출 정보 (데모)\n`;
+          text += `=================================================\n`;
+          if (includeDateStamp) {
+            text += `• 제목      : ${blogId}_post_${index + 1}\n`;
+            text += `• 원본 URL  : ${url}\n`;
+            text += `• 추출 일시 : ${todayDate}\n`;
+          }
+          if (includeVisitorStats) {
+            if (includeDateStamp) text += `-------------------------------------------------\n`;
+            text += `[블로그 방문자 수]\n`;
+            text += `• 오늘 방문자(Today) : ${todayVisitors.toLocaleString()} 명 (데모)\n`;
+            text += `• 전체 방문자(Total) : ${totalVisitors.toLocaleString()} 명 (데모)\n`;
+          }
+          text += `=================================================\n\n`;
+          text += `[본문 내용]\n\n`;
         }
-        text += `=================================================\n\n`;
-        text += `[본문 내용]\n\n`;
         text += `네이버 블로그 게시글 본문 텍스트가 정상적으로 추출되었습니다.\n`;
         text += `이 파일은 당일 방문자 수 카운팅 및 텍스트 추출 통합 샘플입니다.\n\n`;
         text += `감사합니다.\n`;
