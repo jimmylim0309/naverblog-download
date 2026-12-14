@@ -111,30 +111,29 @@ exports.handler = async (event, context) => {
       };
     }
 
-    // JSZip 객체 생성 및 파일 추가
-    const zip = new JSZip();
+    // 개별 텍스트 파일 목록 생성 (파일명 중복 처리)
     const usedTitles = new Set();
-
-    validResults.forEach((item, idx) => {
+    const files = validResults.map((item, idx) => {
       let fileName = item.title;
-      // 파일명 중복 처리
       if (usedTitles.has(fileName)) {
         fileName = `${fileName}_${idx + 1}`;
       }
       usedTitles.add(fileName);
-
-      zip.file(`${fileName}.txt`, item.content);
+      return { name: `${fileName}.txt`, content: item.content };
     });
 
-    // ZIP 파일 생성 (Base64 인코딩)
+    // ZIP 파일도 함께 생성 (ZIP / 개별 다운로드 중 선택 가능)
+    const zip = new JSZip();
+    files.forEach(file => zip.file(file.name, file.content));
     const zipBase64 = await zip.generateAsync({ type: 'base64' });
 
     return {
       statusCode: 200,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        files: files,
         zipData: zipBase64,
-        count: validResults.length
+        count: files.length
       })
     };
 

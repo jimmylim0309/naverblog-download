@@ -63,7 +63,7 @@
         네이버 블로그 텍스트 추출기
       </h1>
       <p class="text-sm text-slate-500 mt-1">
-        블로그 본문 텍스트 압축 다운로드 및 당일 방문객 카운팅 서비스
+        블로그 본문 텍스트 다운로드(ZIP · 개별 TXT) 및 당일 방문객 카운팅 서비스
       </p>
     </header>
 
@@ -136,7 +136,7 @@
         ></textarea>
         
         <div class="mt-2.5 flex flex-wrap items-center justify-between text-xs text-slate-500 gap-2">
-          <span>* 여러 주소 입력 시 각각 txt 파일로 생성하여 ZIP 압축 다운로드합니다.</span>
+          <span>* 여러 주소 입력 시 각각 txt 파일로 생성하며, ZIP 1개 또는 개별 파일로 내려받을 수 있습니다.</span>
           <span class="text-emerald-600 font-medium"><i class="fa-solid fa-bolt"></i> 빠른 처리 지원</span>
         </div>
       </div>
@@ -160,6 +160,28 @@
             추출 일시 및 원본 URL 메타 정보 헤더 작성
           </span>
         </label>
+
+        <!-- Download format selector -->
+        <div class="pt-3 border-t border-slate-200">
+          <div class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+            <i class="fa-solid fa-download text-naver mr-1"></i> 다운로드 방식
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label class="flex items-center gap-2.5 p-3 bg-white border border-slate-200 rounded-lg cursor-pointer hover:border-naver transition">
+              <input type="radio" name="download-mode" value="zip" checked onchange="updateDownloadMode()" class="w-4 h-4 text-naver border-slate-300 focus:ring-naver">
+              <span class="text-sm font-medium text-slate-700">
+                <i class="fa-solid fa-file-zipper text-slate-500 mr-1"></i> ZIP 파일 1개로 받기
+              </span>
+            </label>
+            <label class="flex items-center gap-2.5 p-3 bg-white border border-slate-200 rounded-lg cursor-pointer hover:border-naver transition">
+              <input type="radio" name="download-mode" value="individual" onchange="updateDownloadMode()" class="w-4 h-4 text-naver border-slate-300 focus:ring-naver">
+              <span class="text-sm font-medium text-slate-700">
+                <i class="fa-solid fa-file-arrow-down text-slate-500 mr-1"></i> 개별 txt 파일로 받기
+              </span>
+            </label>
+          </div>
+          <p class="text-xs text-slate-400 mt-2">* 개별 다운로드 시 브라우저가 '여러 파일 다운로드 허용'을 물으면 허용을 선택해 주세요.</p>
+        </div>
       </div>
 
       <!-- Download Action Button -->
@@ -168,8 +190,8 @@
         onclick="handleDownload()" 
         class="w-full py-4 px-6 bg-naver hover:bg-naver-hover text-white font-bold text-base rounded-xl shadow-md shadow-emerald-500/10 hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
       >
-        <i class="fa-solid fa-file-zipper text-lg"></i>
-        <span>ZIP 파일로 일괄 다운로드</span>
+        <i id="download-btn-icon" class="fa-solid fa-file-zipper text-lg"></i>
+        <span id="download-btn-label">ZIP 파일로 일괄 다운로드</span>
       </button>
 
       <!-- Dynamic Status Message Container -->
@@ -414,12 +436,32 @@
       }
     }
 
+    // Download mode helpers (zip | individual)
+    function getDownloadMode() {
+      const checked = document.querySelector('input[name="download-mode"]:checked');
+      return checked ? checked.value : 'zip';
+    }
+
+    function updateDownloadMode() {
+      const mode = getDownloadMode();
+      const icon = document.getElementById('download-btn-icon');
+      const label = document.getElementById('download-btn-label');
+      if (mode === 'individual') {
+        icon.className = 'fa-solid fa-file-arrow-down text-lg';
+        label.textContent = '개별 텍스트 파일(.txt)로 다운로드';
+      } else {
+        icon.className = 'fa-solid fa-file-zipper text-lg';
+        label.textContent = 'ZIP 파일로 일괄 다운로드';
+      }
+    }
+
     // Main Download Handler
     async function handleDownload() {
       const urlsInput = document.getElementById('blog-urls');
       const downloadBtn = document.getElementById('download-btn');
       const includeVisitorStats = document.getElementById('include-visitor-stats').checked;
       const includeDateStamp = document.getElementById('include-date-stamp').checked;
+      const downloadMode = getDownloadMode();
 
       const rawText = urlsInput.value.trim();
       if (!rawText) {
@@ -469,11 +511,22 @@
         }
 
         const data = await response.json();
-        
-        // Trigger ZIP Download
-        downloadZipFile(`naver_blogs_${Date.now()}.zip`, data.zipData);
-        setStatus(`총 ${data.count}개 블로그 글의 다운로드가 완료되었습니다.`, 'success');
-        showToast(`총 ${data.count}개 글 추출 완료!`, 'fa-circle-check text-emerald-400');
+
+        if (downloadMode === 'individual') {
+          // 개별 .txt 파일로 순차 다운로드
+          const files = Array.isArray(data.files) ? data.files : [];
+          if (files.length === 0) {
+            throw new Error('다운로드할 텍스트 파일이 없습니다.');
+          }
+          await downloadIndividualFiles(files);
+          setStatus(`총 ${data.count}개 블로그 글을 개별 텍스트 파일(.txt)로 다운로드했습니다.`, 'success');
+          showToast(`${data.count}개 텍스트 파일 다운로드 완료!`, 'fa-circle-check text-emerald-400');
+        } else {
+          // ZIP 파일 1개로 다운로드
+          downloadZipFile(`naver_blogs_${Date.now()}.zip`, data.zipData);
+          setStatus(`총 ${data.count}개 블로그 글을 ZIP 파일로 다운로드했습니다.`, 'success');
+          showToast(`총 ${data.count}개 글 추출 완료 (ZIP)!`, 'fa-circle-check text-emerald-400');
+        }
 
         // Record extracted count in analytics
         if (window.recordDownloadCount) {
@@ -524,18 +577,11 @@
         return { name: `${blogId}_post_${index + 1}.txt`, content: text };
       };
 
-      // Simple zip generator or text download fallback
-      const firstFile = sampleBlogContent(urls[0], 0);
-      const blob = new Blob([firstFile.content], { type: 'text/plain;charset=utf-8' });
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = `${firstFile.name}`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(link.href);
+      // Demo fallback: sample .txt files (no backend available)
+      const files = urls.map((url, idx) => sampleBlogContent(url, idx));
+      await downloadIndividualFiles(files);
 
-      setStatus(`총 ${extractedCount}개 블로그 텍스트 추출 완료 (데모 파일 다운로드됨)`, 'success');
+      setStatus(`총 ${extractedCount}개 블로그 텍스트 추출 완료 (데모 텍스트 파일 다운로드됨)`, 'success');
       showToast('텍스트 파일이 생성되었습니다!', 'fa-circle-check text-emerald-400');
 
       if (window.recordDownloadCount) {
@@ -560,6 +606,35 @@
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(link.href);
+    }
+
+    // Individual .txt file trigger: browsers may block many simultaneous downloads,
+    // so files are downloaded one by one with a short gap between them.
+    async function downloadIndividualFiles(files) {
+      const total = files.length;
+      for (let i = 0; i < total; i++) {
+        downloadTextFile(files[i].name, files[i].content);
+        if (total > 1) {
+          setStatus(`개별 텍스트 파일 다운로드 중... (${i + 1}/${total})`, 'loading');
+        }
+        if (i < total - 1) {
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+      }
+    }
+
+    function downloadTextFile(filename, content) {
+      const safeName = /\.txt$/i.test(filename || '') ? filename : `${filename || 'blog_text'}.txt`;
+      const blob = new Blob([content || ''], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = safeName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      // 브라우저가 다운로드를 시작할 시간을 준 뒤 URL 정리
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
     }
 
     // Helper: Extract Blog ID from various Naver Blog URL formats
